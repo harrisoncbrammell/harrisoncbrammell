@@ -1,7 +1,7 @@
 ### Harrison Brammell
 
 M.S. student in Electrical & Computer Engineering at **Vanderbilt University** (B.S. Computer Engineering, Auburn).  
-Interested in RF hardware, inverse problems, signal processing, and physics-informed reconstruction.
+Interested in RF hardware, inverse problems, signal processing, and physics-informed reconstruction currently in MRI and medical imaging space.
 
 <p align="center">
   <picture>
