@@ -41,46 +41,8 @@ query($login: String!, $from: DateTime!, $to: DateTime!) {
 """
 
 THEMES = {
-    "dark": {
-        "bg": "#0d1117",
-        "panel_bg": "#11161f",
-        "border": "#262c36",
-        "grid": "#1c222d",
-        "axis": "#303846",
-        "text_primary": "#e6edf3",
-        "text_muted": "#8b949e",
-        "ring": "#30363d",
-        "ring_major": "#3d4654",
-        "arm": "#79c0ff",
-        "arm_minor": "#388bfd",
-        "tip": "#ffa657",
-        "proj": "#58a6ff",
-        "raw": "#6e7681",
-        "wave": "#58a6ff",
-        "wave_glow": "#58a6ff",
-        "fill_top": "#58a6ff",
-        "accent_badge": "#1f6feb",
-    },
-    "light": {
-        "bg": "#ffffff",
-        "panel_bg": "#f6f8fa",
-        "border": "#d0d7de",
-        "grid": "#eaeef2",
-        "axis": "#afb8c1",
-        "text_primary": "#1f2328",
-        "text_muted": "#59636e",
-        "ring": "#d8dee4",
-        "ring_major": "#afb8c1",
-        "arm": "#0969da",
-        "arm_minor": "#54aeff",
-        "tip": "#cf222e",
-        "proj": "#0969da",
-        "raw": "#8c959f",
-        "wave": "#0969da",
-        "wave_glow": "#0969da",
-        "fill_top": "#0969da",
-        "accent_badge": "#0969da",
-    },
+    "dark": {"ink": "#8b949e", "accent": "#58a6ff"},
+    "light": {"ink": "#6e7781", "accent": "#0969da"},
 }
 
 
@@ -190,11 +152,6 @@ def build_nested_phasors_svg(
         rel_from = world_deg0 - prev_deg
         rel_to = rel_from + 360.0 * (k - prev_k)
 
-        ring_stroke = palette["ring_major"] if idx < 3 else palette["ring"]
-        ring_opacity = f"{max(0.28, 0.80 - idx * 0.045):.2f}"
-        arm_stroke = palette["arm"] if idx < 4 else palette["arm_minor"]
-        arm_width = f"{max(1.0, 2.0 - idx * 0.08):.2f}"
-
         inner = ""
         if idx + 1 < total:
             inner = (
@@ -204,10 +161,7 @@ def build_nested_phasors_svg(
             )
         else:
             inner = (
-                f'<circle cx="{radius:.3f}" cy="0" r="3.6" '
-                f'fill="{palette["tip"]}" />'
-                f'<circle cx="{radius:.3f}" cy="0" r="6.5" '
-                f'fill="{palette["tip"]}" fill-opacity="0.22" />'
+                f'<circle cx="{radius:.3f}" cy="0" r="3" fill="{palette["accent"]}" />'
             )
 
         return (
@@ -215,11 +169,8 @@ def build_nested_phasors_svg(
             f'<animateTransform attributeName="transform" type="rotate" '
             f'from="{rel_from:.3f} 0 0" to="{rel_to:.3f} 0 0" '
             f'dur="{dur_s:.1f}s" repeatCount="indefinite" />'
-            f'<circle cx="0" cy="0" r="{radius:.3f}" fill="none" '
-            f'stroke="{ring_stroke}" stroke-width="1" stroke-opacity="{ring_opacity}" />'
-            f'<line x1="0" y1="0" x2="{radius:.3f}" y2="0" '
-            f'stroke="{arm_stroke}" stroke-width="{arm_width}" stroke-linecap="round" />'
-            f'<circle cx="0" cy="0" r="1.6" fill="{arm_stroke}" fill-opacity="0.8" />'
+            f'<circle r="{radius:.3f}" fill="none" stroke="{palette["ink"]}" stroke-opacity="0.45" />'
+            f'<line x2="{radius:.3f}" stroke="{palette["ink"]}" stroke-width="1.2" stroke-linecap="round" />'
             f"{inner}"
             "</g>"
         )
@@ -268,12 +219,12 @@ def render_svg(
     source_tag: str,
 ) -> str:
     palette = THEMES[theme_name]
-    width, height = 860, 290
-    cx, cy = 160.0, 152.0
-    wave_x0, wave_w = 330.0, 505.0
+    width, height = 860, 170
+    cx, cy = 90.0, 85.0
+    wave_x0, wave_w = 200.0, 655.0
     dur_s = 16.0
 
-    mean, modes, energy_pct = compute_dft_modes(signal, num_modes)
+    mean, modes, _ = compute_dft_modes(signal, num_modes)
 
     # Scale so the epicycle stack + waveform fit comfortably below the legend
     max_amp_sum = sum(amp for _, amp, _ in modes)
@@ -298,10 +249,6 @@ def render_svg(
     rec_path = "M " + " L ".join(rec_pts)
     raw_path = "M " + " L ".join(raw_pts)
 
-    # Closed area under reconstructed curve for subtle oscilloscope fill
-    area_pts = [f"{wave_x0 + wave_w:.2f},{cy:.2f}"] + rec_pts + [f"{wave_x0 - wave_w:.2f},{cy:.2f}"]
-    area_path = "M " + " L ".join(area_pts) + " Z"
-
     # Keyframes for horizontal projection line + pen dot
     kf_count = 160
     x1_vals: list[str] = []
@@ -316,128 +263,43 @@ def render_svg(
 
     nested_phasors = build_nested_phasors_svg(modes, scale, dur_s, palette)
 
-    # Vertical weekly gridlines in the scope viewport
-    grid_lines = []
-    for i in range(1, 8):
-        gx = wave_x0 + (wave_w * i / 8.0)
-        grid_lines.append(
-            f'<line x1="{gx:.1f}" y1="54" x2="{gx:.1f}" y2="250" '
-            f'stroke="{palette["grid"]}" stroke-width="1" />'
-        )
-    for dy in (-52, -26, 26, 52):
-        gy = cy + dy
-        grid_lines.append(
-            f'<line x1="{wave_x0:.1f}" y1="{gy:.1f}" x2="{wave_x0 + wave_w:.1f}" y2="{gy:.1f}" '
-            f'stroke="{palette["grid"]}" stroke-width="1" />'
-        )
+    # Never pass the offline fallback off as real commits
+    note = "" if source_tag == "live" else (
+        f'<text x="{width - 8}" y="{height - 6}" text-anchor="end" fill="{palette["ink"]}" '
+        'font-family="sans-serif" font-size="11">sample data</text>'
+    )
 
-    total_commits = sum(signal)
-    peak_week = max(signal)
-    updated_str = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
-    status_label = "LIVE" if source_tag == "live" else "PREVIEW"
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="100%" role="img" aria-label="Spinning circles redrawing {username}'s weekly GitHub commits">
+  <clipPath id="wave-clip">
+    <rect x="{wave_x0:.1f}" width="{wave_w:.1f}" height="{height}" />
+  </clipPath>
 
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="100%" role="img" aria-label="Fourier epicycle decomposition of {username} GitHub commits">
-  <defs>
-    <clipPath id="scope-clip">
-      <rect x="{wave_x0:.1f}" y="52" width="{wave_w:.1f}" height="200" rx="4" />
-    </clipPath>
-    <linearGradient id="wave-fill" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="{palette["fill_top"]}" stop-opacity="0.22" />
-      <stop offset="100%" stop-color="{palette["fill_top"]}" stop-opacity="0.01" />
-    </linearGradient>
-    <filter id="soft-glow" filterUnits="userSpaceOnUse" x="0" y="0" width="{width}" height="{height}">
-      <feGaussianBlur stdDeviation="2.2" result="blur" />
-      <feMerge>
-        <feMergeNode in="blur" />
-        <feMergeNode in="SourceGraphic" />
-      </feMerge>
-    </filter>
-  </defs>
-
-  <!-- Outer card -->
-  <rect x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="12"
-        fill="{palette["bg"]}" stroke="{palette["border"]}" />
-
-  <!-- Scope inner viewport -->
-  <rect x="{wave_x0:.1f}" y="52" width="{wave_w:.1f}" height="200" rx="6"
-        fill="{palette["panel_bg"]}" stroke="{palette["border"]}" />
-
-  <!-- Header -->
-  <text x="24" y="31" fill="{palette["text_primary"]}"
-        font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
-        font-size="12" font-weight="600" letter-spacing="0.8">
-    DFT PHASOR RECONSTRUCTION · @{username.upper()}
-  </text>
-  <text x="{width - 24}" y="31" text-anchor="end" fill="{palette["text_muted"]}"
-        font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
-        font-size="11" letter-spacing="0.4">
-    N = {len(signal)} WKS  ·  K = {len(modes)} MODES  ·  {energy_pct:.1f}% ENERGY  ·  {status_label}
-  </text>
-
-  <!-- Left phasor crosshairs -->
-  <line x1="40" y1="{cy:.1f}" x2="280" y2="{cy:.1f}"
-        stroke="{palette["grid"]}" stroke-width="1" stroke-dasharray="3 3" />
-  <line x1="{cx:.1f}" y1="58" x2="{cx:.1f}" y2="246"
-        stroke="{palette["grid"]}" stroke-width="1" stroke-dasharray="3 3" />
-
-  <!-- Right scope grid & mean axis -->
-  {"".join(grid_lines)}
-  <line x1="{wave_x0:.1f}" y1="{cy:.1f}" x2="{wave_x0 + wave_w:.1f}" y2="{cy:.1f}"
-        stroke="{palette["axis"]}" stroke-width="1" stroke-dasharray="4 4" />
-
-  <!-- Nested rotating phasor epicycles -->
   <g transform="translate({cx:.1f}, {cy:.1f})">
     {nested_phasors}
   </g>
 
-  <!-- Live projection bridge from tip to scope pen -->
   <line x1="{x1_vals[0]}" y1="{y_vals[0]}" x2="{wave_x0:.1f}" y2="{y_vals[0]}"
-        stroke="{palette["proj"]}" stroke-width="1.2" stroke-opacity="0.65" stroke-dasharray="4 3">
+        stroke="{palette["ink"]}" stroke-opacity="0.5">
     <animate attributeName="x1" values="{x1_str}" dur="{dur_s:.1f}s" repeatCount="indefinite" />
     <animate attributeName="y1" values="{y_str}" dur="{dur_s:.1f}s" repeatCount="indefinite" />
     <animate attributeName="y2" values="{y_str}" dur="{dur_s:.1f}s" repeatCount="indefinite" />
   </line>
 
-  <!-- Scrolling time-domain waveform -->
-  <g clip-path="url(#scope-clip)">
+  <g clip-path="url(#wave-clip)">
     <g>
       <animateTransform attributeName="transform" type="translate"
                         from="0 0" to="{wave_w:.2f} 0"
                         dur="{dur_s:.1f}s" repeatCount="indefinite" />
-      <path d="{area_path}" fill="url(#wave-fill)" />
-      <path d="{raw_path}" fill="none" stroke="{palette["raw"]}"
-            stroke-width="1.2" stroke-opacity="0.45" stroke-dasharray="2.5 3" />
-      <path d="{rec_path}" fill="none" stroke="{palette["wave"]}"
-            stroke-width="2.1" stroke-linejoin="round" filter="url(#soft-glow)" />
+      <path d="{raw_path}" fill="none" stroke="{palette["ink"]}" stroke-opacity="0.4" />
+      <path d="{rec_path}" fill="none" stroke="{palette["accent"]}"
+            stroke-width="2" stroke-linejoin="round" />
     </g>
   </g>
 
-  <!-- Scope pen dot at x = wave_x0 -->
-  <circle cx="{wave_x0:.1f}" cy="{y_vals[0]}" r="3.6" fill="{palette["wave"]}">
+  <circle cx="{wave_x0:.1f}" cy="{y_vals[0]}" r="3" fill="{palette["accent"]}">
     <animate attributeName="cy" values="{y_str}" dur="{dur_s:.1f}s" repeatCount="indefinite" />
   </circle>
-  <circle cx="{wave_x0:.1f}" cy="{y_vals[0]}" r="7.0" fill="{palette["wave"]}" fill-opacity="0.22">
-    <animate attributeName="cy" values="{y_str}" dur="{dur_s:.1f}s" repeatCount="indefinite" />
-  </circle>
-
-  <!-- Scope legend -->
-  <text x="{wave_x0 + 12:.1f}" y="70" fill="{palette["text_muted"]}"
-        font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
-        font-size="10">
-    ─── RECONSTRUCTED (K={len(modes)})    --- RAW COMMITS/WK
-  </text>
-
-  <!-- Footer -->
-  <text x="24" y="{height - 15}" fill="{palette["text_muted"]}"
-        font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
-        font-size="10.5">
-    x(t) = μ + Σ 2|Xₖ| cos(2πkt/T + ∠Xₖ)
-  </text>
-  <text x="{width - 24}" y="{height - 15}" text-anchor="end" fill="{palette["text_muted"]}"
-        font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
-        font-size="10.5">
-    52W TOTAL: {total_commits}  ·  MEAN: {mean:.1f}/WK  ·  PEAK: {peak_week}/WK  ·  {updated_str}
-  </text>
+  {note}
 </svg>
 '''
 
