@@ -211,6 +211,50 @@ def eval_raw_interpolated(
     return cy - (val - mean) * scale
 
 
+def render_stage(
+    signal: list[int],
+    num_modes: int,
+    palette: dict[str, str],
+    scale: float,
+    dur_s: float,
+    cx: float,
+    cy: float,
+    wave_x0: float,
+    wave_w: float,
+) -> str:
+    """Circles, projection line, reconstructed wave and pen for one circle count."""
+    _, modes, _ = compute_dft_modes(signal, num_modes)
+
+    # Two periods over v in [-1, 1] so the scroll is seamless
+    samples = 416
+    pts = []
+    for i in range(samples + 1):
+        v = -1.0 + 2.0 * i / samples
+        _, py = eval_epicycle(v, cx, cy, modes, scale)
+        pts.append(f"{wave_x0 - v * wave_w:.2f},{py:.2f}")
+
+    tips = [eval_epicycle(i / 160, cx, cy, modes, scale) for i in range(161)]
+    x_str = ";".join(f"{x:.2f}" for x, _ in tips)
+    y_str = ";".join(f"{y:.2f}" for _, y in tips)
+    x0, y0 = tips[0]
+    timing = f'dur="{dur_s:.1f}s" repeatCount="indefinite"'
+
+    return f'''<g transform="translate({cx:.1f}, {cy:.1f})">{build_nested_phasors_svg(modes, scale, dur_s, palette)}</g>
+  <line x1="{x0:.2f}" y1="{y0:.2f}" x2="{wave_x0:.1f}" y2="{y0:.2f}" stroke="{palette["ink"]}" stroke-opacity="0.5">
+    <animate attributeName="x1" values="{x_str}" {timing} />
+    <animate attributeName="y1" values="{y_str}" {timing} />
+    <animate attributeName="y2" values="{y_str}" {timing} />
+  </line>
+  <g clip-path="url(#wave-clip)">
+    <path d="M {" L ".join(pts)}" fill="none" stroke="{palette["accent"]}" stroke-width="2" stroke-linejoin="round">
+      <animateTransform attributeName="transform" type="translate" from="0 0" to="{wave_w:.2f} 0" {timing} />
+    </path>
+  </g>
+  <circle cx="{wave_x0:.1f}" cy="{y0:.2f}" r="3" fill="{palette["accent"]}">
+    <animate attributeName="cy" values="{y_str}" {timing} />
+  </circle>'''
+
+
 def render_svg(
     signal: list[int],
     username: str,
@@ -219,86 +263,75 @@ def render_svg(
     source_tag: str,
 ) -> str:
     palette = THEMES[theme_name]
-    width, height = 860, 170
-    cx, cy = 90.0, 85.0
-    wave_x0, wave_w = 200.0, 655.0
-    dur_s = 16.0
+    width, cx = 860, 90.0
+    wave_x0, wave_w = 215.0, 635.0
+    dur_s = 8.0
 
-    mean, modes, _ = compute_dft_modes(signal, num_modes)
+    mean = sum(signal) / len(signal)
+    peak = max(signal)
+    _, modes, _ = compute_dft_modes(signal, num_modes)
+    # Circles and wave share one scale: fit the peak week and the circles' full reach
+    reach = max(
+        abs(eval_epicycle(u / 160, 0, 0, modes[:i], 1.0)[1]) + modes[i][1]
+        for u in range(161)
+        for i in range(len(modes))
+    )
+    scale = min(150.0 / max(peak, 1), 100.0 / max(reach, 1.0))
+    cy = max(30.0 + (peak - mean) * scale, reach * scale + 4.0)
+    bottom = max(cy + mean * scale + 36.0, cy + reach * scale)
+    height = round(bottom + 32.0)
 
-    # Scale so the epicycle stack + waveform fit comfortably below the legend
-    max_amp_sum = sum(amp for _, amp, _ in modes)
-    max_dev = max(max((abs(v - mean) for v in signal), default=1.0), 1.0)
-    scale_epicycle = 74.0 / max(max_amp_sum, 1.0)
-    scale_wave = 62.0 / max_dev
-    scale = min(scale_epicycle, scale_wave)
+    def y_of(commits: float) -> float:
+        return cy - (commits - mean) * scale
 
-    # Pre-sample waveforms over v in [-1.0, 1.0] (2 full periods for seamless scroll)
-    samples_per_period = 208
-    total_samples = samples_per_period * 2
-    rec_pts: list[str] = []
-    raw_pts: list[str] = []
-    for i in range(total_samples + 1):
-        v = -1.0 + (2.0 * i / total_samples)
-        px = wave_x0 - v * wave_w
-        _, py_rec = eval_epicycle(v, cx, cy, modes, scale)
-        py_raw = eval_raw_interpolated(v, signal, mean, cy, scale)
-        rec_pts.append(f"{px:.2f},{py_rec:.2f}")
-        raw_pts.append(f"{px:.2f},{py_raw:.2f}")
+    raw_pts = []
+    for i in range(209):
+        v = -1.0 + i / 104
+        raw_pts.append(f"{wave_x0 - v * wave_w:.2f},{eval_raw_interpolated(v, signal, mean, cy, scale):.2f}")
 
-    rec_path = "M " + " L ".join(rec_pts)
-    raw_path = "M " + " L ".join(raw_pts)
+    # Build-up: same data drawn with 1, 3, then all circles, one loop each
+    counts = sorted({min(c, num_modes) for c in (1, 3, num_modes)})
+    total = dur_s * len(counts)
+    stages = []
+    for i, count in enumerate(counts):
+        show = ";".join("1" if j == i else "0" for j in range(len(counts)))
+        label = f"{count} circle" + ("s" if count > 1 else "")
+        stages.append(
+            f'<g opacity="{1 if i == len(counts) - 1 else 0}">'
+            f'<animate attributeName="opacity" values="{show}" calcMode="discrete" '
+            f'dur="{total:.1f}s" repeatCount="indefinite" />'
+            f'{render_stage(signal, count, palette, scale, dur_s, cx, cy, wave_x0, wave_w)}'
+            f'<text x="{cx}" y="{height - 8}" text-anchor="middle">{label}</text></g>'
+        )
 
-    # Keyframes for horizontal projection line + pen dot
-    kf_count = 160
-    x1_vals: list[str] = []
-    y_vals: list[str] = []
-    for i in range(kf_count + 1):
-        u = i / kf_count
-        xt, yt = eval_epicycle(u, cx, cy, modes, scale)
-        x1_vals.append(f"{xt:.2f}")
-        y_vals.append(f"{yt:.2f}")
-    x1_str = ";".join(x1_vals)
-    y_str = ";".join(y_vals)
-
-    nested_phasors = build_nested_phasors_svg(modes, scale, dur_s, palette)
-
+    base = y_of(0)
+    top = y_of(peak)
+    right = wave_x0 + wave_w
     # Never pass the offline fallback off as real commits
     note = "" if source_tag == "live" else (
-        f'<text x="{width - 8}" y="{height - 6}" text-anchor="end" fill="{palette["ink"]}" '
-        'font-family="sans-serif" font-size="11">sample data</text>'
+        f'<text x="{right}" y="{height - 8}" text-anchor="end">sample data</text>'
     )
 
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="100%" role="img" aria-label="Spinning circles redrawing {username}'s weekly GitHub commits">
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="100%" role="img" aria-label="Spinning circles redrawing {username}'s weekly GitHub commits" fill="{palette["ink"]}" font-family="sans-serif" font-size="12">
   <clipPath id="wave-clip">
     <rect x="{wave_x0:.1f}" width="{wave_w:.1f}" height="{height}" />
   </clipPath>
 
-  <g transform="translate({cx:.1f}, {cy:.1f})">
-    {nested_phasors}
-  </g>
-
-  <line x1="{x1_vals[0]}" y1="{y_vals[0]}" x2="{wave_x0:.1f}" y2="{y_vals[0]}"
-        stroke="{palette["ink"]}" stroke-opacity="0.5">
-    <animate attributeName="x1" values="{x1_str}" dur="{dur_s:.1f}s" repeatCount="indefinite" />
-    <animate attributeName="y1" values="{y_str}" dur="{dur_s:.1f}s" repeatCount="indefinite" />
-    <animate attributeName="y2" values="{y_str}" dur="{dur_s:.1f}s" repeatCount="indefinite" />
-  </line>
+  <path d="M {wave_x0} {top - 8:.1f} V {base:.1f} H {right}" fill="none" stroke="{palette["ink"]}" stroke-opacity="0.6" />
+  <text x="{wave_x0 - 6}" y="{top + 4:.1f}" text-anchor="end">{peak}</text>
+  <text x="{wave_x0 - 6}" y="{base + 4:.1f}" text-anchor="end">0</text>
+  <text x="{wave_x0 + 8}" y="{top - 8:.1f}">commits per week</text>
+  <text x="{wave_x0 + wave_w / 2}" y="{base + 30:.1f}" text-anchor="middle">time (one pass = 52 weeks)</text>
 
   <g clip-path="url(#wave-clip)">
-    <g>
-      <animateTransform attributeName="transform" type="translate"
-                        from="0 0" to="{wave_w:.2f} 0"
-                        dur="{dur_s:.1f}s" repeatCount="indefinite" />
-      <path d="{raw_path}" fill="none" stroke="{palette["ink"]}" stroke-opacity="0.4" />
-      <path d="{rec_path}" fill="none" stroke="{palette["accent"]}"
-            stroke-width="2" stroke-linejoin="round" />
-    </g>
+    <path d="M {" L ".join(raw_pts)}" fill="none" stroke="{palette["ink"]}" stroke-opacity="0.5">
+      <animateTransform attributeName="transform" type="translate" from="0 0" to="{wave_w:.2f} 0" dur="{dur_s:.1f}s" repeatCount="indefinite" />
+    </path>
   </g>
 
-  <circle cx="{wave_x0:.1f}" cy="{y_vals[0]}" r="3" fill="{palette["accent"]}">
-    <animate attributeName="cy" values="{y_str}" dur="{dur_s:.1f}s" repeatCount="indefinite" />
-  </circle>
+  {"".join(stages)}
+
+  <text x="{width / 2}" y="{height - 8}" text-anchor="middle" font-family="serif" font-style="italic" font-size="15">commits(t) ≈ mean + Σₖ Aₖ cos(2πkt / 52 + φₖ)</text>
   {note}
 </svg>
 '''
