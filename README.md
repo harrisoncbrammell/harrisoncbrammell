@@ -12,7 +12,7 @@ Interested in electrical engineering, embedded systems, FPGAs, signal processing
 </p>
 
 <p align="center">
-  <sub>My last year of commits (grey), redrawn with 1, 3, then 12 spinning circles (blue). Updates daily.</sub>
+  <sub>A Fourier transform of my weekly commits, and the year rebuilt from its strongest frequencies. Updates daily.</sub>
 </p>
 
 ---
